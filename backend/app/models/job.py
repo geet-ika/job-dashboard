@@ -18,6 +18,7 @@ class Job(Base):
     interview_at: Mapped[datetime | None] = mapped_column(DateTime)
     jd_text: Mapped[str | None] = mapped_column(Text)
     link: Mapped[str | None] = mapped_column(Text)
+    job_id: Mapped[str | None] = mapped_column(String, index=True)
     location: Mapped[str | None] = mapped_column(Text)
     notes: Mapped[str | None] = mapped_column(Text)
     priority: Mapped[str] = mapped_column(String, default="medium")
