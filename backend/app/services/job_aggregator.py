@@ -1,5 +1,7 @@
+import httpx
 import re
 from datetime import datetime
+from app.config import settings
 
 def extract_job_id(url: str, source: str) -> str | None:
     """
@@ -113,3 +115,92 @@ def _extract_date(raw: dict, source: str) -> datetime | None:
     """Extract posted date (most APIs don't provide this)"""
     # Most free APIs don't include posted_date, return None
     return None
+
+async def fetch_remoteok(title: str, location: str, keywords: str | None) -> list[dict]:
+    """
+    Fetch from RemoteOK API, return normalized results.
+    Returns ~20 results.
+    """
+    try:
+        search_term = f"{title} {location}"
+        if keywords:
+            search_term += f" {keywords}"
+
+        async with httpx.AsyncClient() as client:
+            response = await client.get(
+                "https://remoteok.com/api",
+                params={"search": search_term},
+                timeout=10.0
+            )
+            response.raise_for_status()
+            data = response.json()
+
+            # RemoteOK returns array, first item is metadata, rest are jobs
+            jobs = data[1:] if isinstance(data, list) and len(data) > 1 else []
+
+            # Normalize and return
+            return [normalize_result(job, 'remoteok') for job in jobs[:20]]
+
+    except (httpx.HTTPError, Exception) as e:
+        # Log error, return empty list (don't fail entire search)
+        print(f"RemoteOK API error: {e}")
+        return []
+
+async def fetch_adzuna(title: str, location: str, keywords: str | None) -> list[dict]:
+    """
+    Fetch from Adzuna API, return normalized results.
+    Returns up to 25 results.
+    """
+    try:
+        what = f"{title} {keywords}" if keywords else title
+        where = location
+
+        async with httpx.AsyncClient() as client:
+            response = await client.get(
+                "https://api.adzuna.com/v1/api/jobs/us/search/1",
+                params={
+                    "app_id": settings.adzuna_app_id,
+                    "app_key": settings.adzuna_api_key,
+                    "what": what,
+                    "where": where,
+                    "results_per_page": 25,
+                    "content-type": "application/json"
+                },
+                timeout=10.0
+            )
+            response.raise_for_status()
+            data = response.json()
+
+            jobs = data.get('results', [])
+            return [normalize_result(job, 'adzuna') for job in jobs]
+
+    except (httpx.HTTPError, Exception) as e:
+        print(f"Adzuna API error: {e}")
+        return []
+
+async def fetch_remotive(title: str, location: str, keywords: str | None) -> list[dict]:
+    """
+    Fetch from Remotive API, return normalized results.
+    Returns ~20 results.
+    """
+    try:
+        search_term = f"{title} {keywords}" if keywords else title
+
+        async with httpx.AsyncClient() as client:
+            response = await client.get(
+                "https://remotive.com/api/remote-jobs",
+                params={
+                    "search": search_term,
+                    "category": "software-dev"
+                },
+                timeout=10.0
+            )
+            response.raise_for_status()
+            data = response.json()
+
+            jobs = data.get('jobs', [])
+            return [normalize_result(job, 'remotive') for job in jobs[:20]]
+
+    except (httpx.HTTPError, Exception) as e:
+        print(f"Remotive API error: {e}")
+        return []
