@@ -1,7 +1,12 @@
+import asyncio
 import httpx
 import re
 from datetime import datetime
 from app.config import settings
+from app.models import Profile
+from app.services import claude
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 def extract_job_id(url: str, source: str) -> str | None:
     """
@@ -204,3 +209,82 @@ async def fetch_remotive(title: str, location: str, keywords: str | None) -> lis
     except (httpx.HTTPError, Exception) as e:
         print(f"Remotive API error: {e}")
         return []
+
+async def fetch_all_apis(title: str, location: str, keywords: str | None, remote_only: bool) -> list[dict]:
+    """
+    Query all job APIs in parallel, handle failures gracefully.
+    Returns combined results from all successful APIs.
+    """
+    results = await asyncio.gather(
+        fetch_remoteok(title, location, keywords),
+        fetch_adzuna(title, location, keywords),
+        fetch_remotive(title, location, keywords),
+        return_exceptions=True
+    )
+
+    all_jobs = []
+    for result in results:
+        if isinstance(result, Exception):
+            # Log error but continue with other results
+            print(f"API error: {result}")
+            continue
+        all_jobs.extend(result)
+
+    return all_jobs
+
+async def score_search_results(jobs: list[dict], profile: Profile | None) -> list[dict]:
+    """
+    Score all jobs in parallel batches using Claude Haiku.
+    Falls back to date sorting if no profile.
+    """
+    if not profile:
+        # No profile → sort by posted date (newest first)
+        return sorted(jobs, key=lambda j: j.get('posted_date') or datetime.min, reverse=True)
+
+    profile_text = profile.to_string()
+
+    # Batch into groups of 10 for parallel scoring
+    batches = [jobs[i:i+10] for i in range(0, len(jobs), 10)]
+
+    scored_jobs = []
+    for batch in batches:
+        scores = await asyncio.gather(*[
+            claude.score_job_simple(job['jd_text'], profile_text)
+            for job in batch
+        ])
+        for job, score in zip(batch, scores):
+            job['fit_score'] = score
+        scored_jobs.extend(batch)
+
+    # Sort by score descending
+    scored_jobs.sort(key=lambda j: j.get('fit_score', 0), reverse=True)
+
+    return scored_jobs
+
+async def search_jobs(
+    title: str,
+    location: str,
+    keywords: str | None,
+    remote_only: bool,
+    db: AsyncSession
+) -> dict:
+    """
+    Main entry point - orchestrates fetching, scoring, and ranking.
+    Returns top 30 scored results.
+    """
+    # 1. Fetch from all APIs in parallel
+    raw_results = await fetch_all_apis(title, location, keywords, remote_only)
+
+    # 2. Load user profile
+    result = await db.execute(select(Profile).limit(1))
+    profile = result.scalar_one_or_none()
+
+    # 3. Score results with Claude
+    scored_results = await score_search_results(raw_results, profile)
+
+    # 4. Return top 30
+    return {
+        "results": scored_results[:30],
+        "total": len(scored_results[:30]),
+        "errors": []
+    }

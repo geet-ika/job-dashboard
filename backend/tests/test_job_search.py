@@ -126,3 +126,94 @@ async def test_fetch_remotive_success():
 
     assert callable(fetch_remotive)
     assert inspect.iscoroutinefunction(fetch_remotive)
+
+from app.services.job_aggregator import fetch_all_apis
+
+@pytest.mark.asyncio
+async def test_fetch_all_apis_success():
+    """Aggregate results from all APIs"""
+    with patch('app.services.job_aggregator.fetch_remoteok', new_callable=AsyncMock) as mock_ro, \
+         patch('app.services.job_aggregator.fetch_adzuna', new_callable=AsyncMock) as mock_ad, \
+         patch('app.services.job_aggregator.fetch_remotive', new_callable=AsyncMock) as mock_rem:
+
+        mock_ro.return_value = [{'company': 'RO', 'source': 'remoteok'}]
+        mock_ad.return_value = [{'company': 'AD', 'source': 'adzuna'}]
+        mock_rem.return_value = [{'company': 'REM', 'source': 'remotive'}]
+
+        results = await fetch_all_apis('engineer', 'remote', None, False)
+
+        assert len(results) == 3
+        assert any(r['source'] == 'remoteok' for r in results)
+        assert any(r['source'] == 'adzuna' for r in results)
+
+@pytest.mark.asyncio
+async def test_fetch_all_apis_handles_partial_failures():
+    """Continue with successful APIs when one fails"""
+    with patch('app.services.job_aggregator.fetch_remoteok', new_callable=AsyncMock) as mock_ro, \
+         patch('app.services.job_aggregator.fetch_adzuna', new_callable=AsyncMock) as mock_ad, \
+         patch('app.services.job_aggregator.fetch_remotive', new_callable=AsyncMock) as mock_rem:
+
+        mock_ro.return_value = [{'company': 'RO', 'source': 'remoteok'}]
+        mock_ad.side_effect = Exception("API down")
+        mock_rem.return_value = [{'company': 'REM', 'source': 'remotive'}]
+
+        results = await fetch_all_apis('engineer', 'remote', None, False)
+
+        # Should still get results from working APIs
+        assert len(results) == 2
+
+from datetime import datetime as dt
+from app.services.job_aggregator import score_search_results
+from app.models import Profile
+
+@pytest.mark.asyncio
+async def test_score_search_results_with_profile():
+    """Score jobs and sort by fit score"""
+    jobs = [
+        {'company': 'A', 'jd_text': 'Python developer'},
+        {'company': 'B', 'jd_text': 'Java developer'},
+    ]
+    profile = Profile(base_resume="5 years Python", skills=["Python", "Django"])
+
+    with patch('app.services.claude.score_job_simple', new_callable=AsyncMock) as mock_score:
+        # First job scores 85, second scores 60
+        mock_score.side_effect = [85, 60]
+
+        scored = await score_search_results(jobs, profile)
+
+        assert scored[0]['fit_score'] == 85
+        assert scored[1]['fit_score'] == 60
+        assert scored[0]['company'] == 'A'  # Higher score first
+
+@pytest.mark.asyncio
+async def test_score_search_results_without_profile():
+    """Fall back to date sorting when no profile"""
+    jobs = [
+        {'company': 'A', 'posted_date': dt(2026, 6, 1)},
+        {'company': 'B', 'posted_date': dt(2026, 6, 28)},
+    ]
+
+    scored = await score_search_results(jobs, None)
+
+    # Sorted by date, newest first
+    assert scored[0]['company'] == 'B'
+
+from app.services.job_aggregator import search_jobs
+
+@pytest.mark.asyncio
+async def test_search_jobs_full_flow(db):
+    """Test full search orchestration"""
+    with patch('app.services.job_aggregator.fetch_all_apis', new_callable=AsyncMock) as mock_fetch, \
+         patch('app.services.job_aggregator.score_search_results', new_callable=AsyncMock) as mock_score:
+
+        # Mock 50 jobs fetched
+        mock_jobs = [{'company': f'Co{i}', 'fit_score': 100 - i} for i in range(50)]
+        mock_fetch.return_value = mock_jobs
+        mock_score.return_value = sorted(mock_jobs, key=lambda j: j['fit_score'], reverse=True)
+
+        result = await search_jobs('engineer', 'remote', None, False, db)
+
+        assert len(result['results']) == 30  # Top 30 only
+        assert result['total'] == 30
+        assert result['errors'] == []
+        assert result['results'][0]['fit_score'] > result['results'][-1]['fit_score']
