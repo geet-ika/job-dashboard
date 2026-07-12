@@ -3,6 +3,7 @@ import { api } from "./api";
 import AddJobModal from "./components/AddJobModal";
 import JobCard from "./components/JobCard";
 import JobDrawer from "./components/JobDrawer";
+import JobSearchModal from "./components/JobSearchModal";
 import ProfileModal from "./components/ProfileModal";
 
 const STAGES = [
@@ -20,6 +21,7 @@ export default function App() {
   const [selectedJob, setSelectedJob] = useState(null);
   const [showProfile, setShowProfile] = useState(false);
   const [showAddJob, setShowAddJob] = useState(false);
+  const [showSearch, setShowSearch] = useState(false);
   const [toast, setToast] = useState(null);
   const [draggedJobId, setDraggedJobId] = useState(null);
 
@@ -44,6 +46,10 @@ export default function App() {
   const handleJobDeleted = (id) => {
     setJobs((prev) => prev.filter((j) => j.id !== id));
     setSelectedJob(null);
+  };
+
+  const handleJobsImported = () => {
+    api.listJobs().then(setJobs).catch(() => {});
   };
 
   const stageJobs = (key) => jobs.filter((j) => j.status === key);
@@ -81,6 +87,7 @@ export default function App() {
         <span className="tagline">your job search, one board</span>
         <span className="spacer" />
         <button className="btn ghost" onClick={() => setShowProfile(true)}>Profile</button>
+        <button className="btn ghost" onClick={() => setShowSearch(true)}>Search jobs</button>
         <button className="btn primary" onClick={() => setShowAddJob(true)}>+ Add job</button>
       </div>
 
@@ -139,6 +146,14 @@ export default function App() {
 
       {showProfile && (
         <ProfileModal onClose={() => setShowProfile(false)} flash={flash} />
+      )}
+
+      {showSearch && (
+        <JobSearchModal
+          onClose={() => setShowSearch(false)}
+          onImported={handleJobsImported}
+          flash={flash}
+        />
       )}
 
       {toast && <div className="toast">{toast}</div>}
