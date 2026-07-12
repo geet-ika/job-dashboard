@@ -3,7 +3,7 @@ import httpx
 import re
 from datetime import datetime
 from app.config import settings
-from app.models import Profile
+from app.models import Job, Profile
 from app.services import claude
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -288,3 +288,35 @@ async def search_jobs(
         "total": len(scored_results[:30]),
         "errors": []
     }
+
+async def is_duplicate(
+    db: AsyncSession,
+    company: str,
+    job_id: str | None,
+    url: str | None
+) -> bool:
+    """
+    Check if job already exists in database.
+    Primary: URL match
+    Fallback: Company + job_id match
+    """
+    # Check URL (most reliable)
+    if url:
+        result = await db.execute(
+            select(Job).where(Job.link == url)
+        )
+        if result.scalar_one_or_none():
+            return True
+
+    # Fallback: Check company + job_id
+    if company and job_id:
+        result = await db.execute(
+            select(Job).where(
+                Job.company == company,
+                Job.job_id == job_id
+            )
+        )
+        if result.scalar_one_or_none():
+            return True
+
+    return False

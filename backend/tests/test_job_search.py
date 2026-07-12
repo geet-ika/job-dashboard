@@ -217,3 +217,41 @@ async def test_search_jobs_full_flow(db):
         assert result['total'] == 30
         assert result['errors'] == []
         assert result['results'][0]['fit_score'] > result['results'][-1]['fit_score']
+
+from app.services.job_aggregator import is_duplicate
+from app.models import Job
+
+@pytest.mark.asyncio
+async def test_is_duplicate_by_url(db):
+    """Detect duplicate by URL"""
+    job = Job(
+        company="Acme",
+        title="Engineer",
+        link="https://example.com/job/123"
+    )
+    db.add(job)
+    await db.commit()
+
+    # Same URL should be detected
+    assert await is_duplicate(db, "Acme", None, "https://example.com/job/123") is True
+
+    # Different URL should not be detected
+    assert await is_duplicate(db, "Acme", None, "https://example.com/job/456") is False
+
+@pytest.mark.asyncio
+async def test_is_duplicate_by_company_jobid(db):
+    """Detect duplicate by company + job_id"""
+    job = Job(
+        company="Acme",
+        title="Engineer",
+        job_id="abc123",
+        link="https://example.com/job/123"
+    )
+    db.add(job)
+    await db.commit()
+
+    # Same company + job_id should be detected
+    assert await is_duplicate(db, "Acme", "abc123", "https://different.com") is True
+
+    # Different job_id should not be detected
+    assert await is_duplicate(db, "Acme", "xyz789", None) is False
