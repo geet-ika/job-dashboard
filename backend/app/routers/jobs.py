@@ -1,7 +1,8 @@
 from app.models import Job, Profile
 from app.services.db import get_session
-from app.services import claude
+from app.services import claude, job_aggregator
 from app.schemas import JobIn, JobOut, JobUpdate
+from app.schemas.job_search import JobSearchRequest, JobSearchResponse
 from app.enums import Statuses
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
@@ -9,6 +10,24 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
+
+@router.post("/search", response_model=JobSearchResponse)
+async def search_jobs_endpoint(
+    body: JobSearchRequest,
+    db: AsyncSession = Depends(get_session)
+):
+    '''
+    Search for jobs across multiple APIs and return scored results.
+    '''
+    result = await job_aggregator.search_jobs(
+        title=body.title,
+        location=body.location,
+        keywords=body.keywords,
+        remote_only=body.remote_only,
+        db=db
+    )
+
+    return result
 
 @router.post("", response_model=JobOut, status_code=201)
 async def create_job(body: JobIn, db: AsyncSession = Depends(get_session)):
