@@ -57,4 +57,6 @@ export const api = {
   updateJob: (id, data) => request(`/api/jobs/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
   scoreJob: (id) => request(`/api/jobs/${id}/score`, { method: "POST" }),
   deleteJob: (id) => request(`/api/jobs/${id}`, { method: "DELETE" }),
+  searchJobs: (params) => request("/api/jobs/search", { method: "POST", body: JSON.stringify(params) }),
+  importJobs: (jobs) => request("/api/jobs/import", { method: "POST", body: JSON.stringify({ jobs }) }),
 };
