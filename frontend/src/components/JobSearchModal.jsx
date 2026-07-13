@@ -2,7 +2,10 @@ import { useState } from "react";
 import { api } from "../api";
 import { scoreClass } from "../utils";
 
-const EMPTY = { title: "", location: "", keywords: "", remote_only: false };
+// Keep in sync with MAX_RESULTS in backend/app/services/job_aggregator.py
+const MAX_RESULTS = 100;
+
+const EMPTY = { title: "", location: "", keywords: "", remote_only: false, score_results: true };
 
 export default function JobSearchModal({ onClose, onImported, flash }) {
   const [form, setForm] = useState(EMPTY);
@@ -23,6 +26,7 @@ export default function JobSearchModal({ onClose, onImported, flash }) {
     try {
       const response = await api.searchJobs(form);
       setResults(response.results);
+      setSelected(new Set(response.results.map((r) => r.link)));
       if (response.errors?.length) setErrors(response.errors);
       if (response.results.length === 0) flash("No jobs found. Try different search terms.");
     } catch (err) {
@@ -80,10 +84,23 @@ export default function JobSearchModal({ onClose, onImported, flash }) {
             </div>
           </div>
 
-          <label className="checkbox-row">
-            <input type="checkbox" checked={form.remote_only} onChange={set("remote_only")} />
-            Remote only
-          </label>
+          <div className="checkbox-group">
+            <label className="checkbox-row">
+              <input type="checkbox" checked={form.remote_only} onChange={set("remote_only")} />
+              Remote only
+            </label>
+            <label className="checkbox-row">
+              <input type="checkbox" checked={form.score_results} onChange={set("score_results")} />
+              Score results with AI
+            </label>
+          </div>
+
+          <p className="search-hint">
+            Returns up to {MAX_RESULTS} jobs across RemoteOK, Adzuna, and Remotive.
+            {form.score_results
+              ? " Ranked by fit to your profile."
+              : " Unranked — fastest and free."}
+          </p>
 
           <div className="foot">
             <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
@@ -134,7 +151,7 @@ export default function JobSearchModal({ onClose, onImported, flash }) {
               ))}
             </div>
 
-            <div className="foot">
+            <div className="foot search-import-foot">
               <span className="selected-count">{selected.size} selected</span>
               <button
                 type="button"

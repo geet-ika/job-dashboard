@@ -346,6 +346,69 @@ label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px
   margin-bottom: 4px;
 }
 
+/* --- job search modal ------------------------------------------------------- */
+.search-sheet { width: min(640px, 100%); }
+
+.checkbox-group { display: flex; gap: 20px; flex-wrap: wrap; }
+
+.checkbox-row {
+  display: flex; align-items: center; gap: 8px;
+  margin-top: 12px; font-size: 13px; color: var(--ink);
+}
+.checkbox-row input[type="checkbox"] { width: auto; padding: 0; margin: 0; accent-color: var(--accent); }
+
+.search-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.search-errors {
+  margin-top: 14px;
+  padding: 8px 10px;
+  background: #fef3c7;
+  color: #92400e;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.search-results-head {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-top: 18px; margin-bottom: 8px;
+  font-size: 12px; color: var(--muted);
+}
+
+.search-results {
+  display: flex; flex-direction: column; gap: 6px;
+  max-height: 340px; overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 6px;
+}
+
+.search-result {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.search-result:hover { background: var(--canvas); }
+.search-result.selected { background: var(--accent-soft); }
+.search-result input { margin: 3px 0 0; }
+.search-result-body { flex: 1; min-width: 0; }
+.search-result-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.search-result .company { font-weight: 600; font-size: 13px; }
+.search-result .role { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+.search-result .meta { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; align-items: center; }
+
+.source-tag { text-transform: uppercase; font-size: 10px; letter-spacing: 0.03em; }
+.source-remoteok { background: #dbeafe; color: #1e40af; }
+.source-adzuna   { background: #d1fae5; color: #065f46; }
+.source-remotive { background: #ede9fe; color: #5b21b6; }
+
+.search-import-foot { justify-content: space-between; align-items: center; }
+.selected-count { font-size: 12px; color: var(--muted); }
+
 /* --- toast ----------------------------------------------------------------- */
 .toast {
   position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
