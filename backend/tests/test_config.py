@@ -11,4 +11,4 @@ def test_config_has_adzuna_credentials():
     settings = Settings()
     assert settings.adzuna_app_id == 'test_id'
     assert settings.adzuna_api_key == 'test_key'
-    assert settings.model_search_scoring == 'claude-haiku-4'
+    assert settings.model_search_scoring == 'claude-haiku-4-5'

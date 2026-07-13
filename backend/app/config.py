@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     frontend_origin: str = "http://localhost:5173"
     adzuna_app_id: str = ""
     adzuna_api_key: str = ""
-    model_search_scoring: str = "claude-haiku-4"
+    model_search_scoring: str = "claude-haiku-4-5"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
