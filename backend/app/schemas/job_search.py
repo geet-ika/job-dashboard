@@ -6,6 +6,7 @@ class JobSearchRequest(BaseModel):
     location: str
     keywords: str | None = None
     remote_only: bool = False
+    score_results: bool = True
 
 class JobSearchResult(BaseModel):
     company: str

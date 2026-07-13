@@ -198,25 +198,56 @@ async def test_score_search_results_without_profile():
     # Sorted by date, newest first
     assert scored[0]['company'] == 'B'
 
-from app.services.job_aggregator import search_jobs
+@pytest.mark.asyncio
+async def test_score_search_results_skips_scoring_when_disabled():
+    """score_results=False falls back to date sorting even with a profile present"""
+    jobs = [
+        {'company': 'A', 'jd_text': 'Python developer', 'posted_date': dt(2026, 6, 1)},
+        {'company': 'B', 'jd_text': 'Java developer', 'posted_date': dt(2026, 6, 28)},
+    ]
+    profile = Profile(base_resume="5 years Python", skills=["Python", "Django"])
+
+    with patch('app.services.claude.score_job_simple', new_callable=AsyncMock) as mock_score:
+        scored = await score_search_results(jobs, profile, score_results=False)
+
+        mock_score.assert_not_awaited()
+        assert scored[0]['company'] == 'B'  # sorted by date, not score
+        assert 'fit_score' not in scored[0]
+
+from app.services.job_aggregator import search_jobs, MAX_RESULTS
 
 @pytest.mark.asyncio
 async def test_search_jobs_full_flow(db):
-    """Test full search orchestration"""
+    """Test full search orchestration caps results at MAX_RESULTS"""
     with patch('app.services.job_aggregator.fetch_all_apis', new_callable=AsyncMock) as mock_fetch, \
          patch('app.services.job_aggregator.score_search_results', new_callable=AsyncMock) as mock_score:
 
-        # Mock 50 jobs fetched
-        mock_jobs = [{'company': f'Co{i}', 'fit_score': 100 - i} for i in range(50)]
+        # Mock more jobs than the cap, to verify truncation
+        mock_jobs = [{'company': f'Co{i}', 'fit_score': 200 - i} for i in range(150)]
         mock_fetch.return_value = mock_jobs
         mock_score.return_value = sorted(mock_jobs, key=lambda j: j['fit_score'], reverse=True)
 
         result = await search_jobs('engineer', 'remote', None, False, db)
 
-        assert len(result['results']) == 30  # Top 30 only
-        assert result['total'] == 30
+        assert len(result['results']) == MAX_RESULTS
+        assert result['total'] == MAX_RESULTS
         assert result['errors'] == []
         assert result['results'][0]['fit_score'] > result['results'][-1]['fit_score']
+
+@pytest.mark.asyncio
+async def test_search_jobs_score_results_false_skips_profile_lookup(db):
+    """When score_results is False, scoring is skipped and no profile lookup is needed"""
+    with patch('app.services.job_aggregator.fetch_all_apis', new_callable=AsyncMock) as mock_fetch, \
+         patch('app.services.job_aggregator.score_search_results', new_callable=AsyncMock) as mock_score:
+
+        mock_jobs = [{'company': 'A', 'posted_date': None}, {'company': 'B', 'posted_date': None}]
+        mock_fetch.return_value = mock_jobs
+        mock_score.return_value = mock_jobs
+
+        result = await search_jobs('engineer', 'remote', None, False, db, score_results=False)
+
+        mock_score.assert_awaited_once_with(mock_jobs, None, False)
+        assert result['total'] == 2
 
 from app.services.job_aggregator import is_duplicate
 from app.models import Job

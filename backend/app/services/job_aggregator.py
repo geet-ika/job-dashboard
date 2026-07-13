@@ -8,6 +8,8 @@ from app.services import claude
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+MAX_RESULTS = 100
+
 def extract_job_id(url: str, source: str) -> str | None:
     """
     Extract unique job ID from URL based on source.
@@ -144,7 +146,7 @@ async def fetch_remoteok(title: str, location: str, keywords: str | None) -> lis
             jobs = data[1:] if isinstance(data, list) and len(data) > 1 else []
 
             # Normalize and return
-            return [normalize_result(job, 'remoteok') for job in jobs[:20]]
+            return [normalize_result(job, 'remoteok') for job in jobs[:40]]
 
     except (httpx.HTTPError, Exception) as e:
         # Log error, return empty list (don't fail entire search)
@@ -168,7 +170,7 @@ async def fetch_adzuna(title: str, location: str, keywords: str | None) -> list[
                     "app_key": settings.adzuna_api_key,
                     "what": what,
                     "where": where,
-                    "results_per_page": 25,
+                    "results_per_page": 50,
                     "content-type": "application/json"
                 },
                 timeout=10.0
@@ -204,7 +206,7 @@ async def fetch_remotive(title: str, location: str, keywords: str | None) -> lis
             data = response.json()
 
             jobs = data.get('jobs', [])
-            return [normalize_result(job, 'remotive') for job in jobs[:20]]
+            return [normalize_result(job, 'remotive') for job in jobs[:40]]
 
     except (httpx.HTTPError, Exception) as e:
         print(f"Remotive API error: {e}")
@@ -232,13 +234,13 @@ async def fetch_all_apis(title: str, location: str, keywords: str | None, remote
 
     return all_jobs
 
-async def score_search_results(jobs: list[dict], profile: Profile | None) -> list[dict]:
+async def score_search_results(jobs: list[dict], profile: Profile | None, score_results: bool = True) -> list[dict]:
     """
     Score all jobs in parallel batches using Claude Haiku.
-    Falls back to date sorting if no profile.
+    Falls back to date sorting if no profile, or if scoring is disabled.
     """
-    if not profile:
-        # No profile → sort by posted date (newest first)
+    if not score_results or not profile:
+        # Scoring disabled or no profile → sort by posted date (newest first)
         return sorted(jobs, key=lambda j: j.get('posted_date') or datetime.min, reverse=True)
 
     profile_text = profile.to_string()
@@ -266,26 +268,29 @@ async def search_jobs(
     location: str,
     keywords: str | None,
     remote_only: bool,
-    db: AsyncSession
+    db: AsyncSession,
+    score_results: bool = True
 ) -> dict:
     """
     Main entry point - orchestrates fetching, scoring, and ranking.
-    Returns top 30 scored results.
+    Returns up to MAX_RESULTS results, scored and ranked when score_results is True.
     """
     # 1. Fetch from all APIs in parallel
     raw_results = await fetch_all_apis(title, location, keywords, remote_only)
 
-    # 2. Load user profile
-    result = await db.execute(select(Profile).limit(1))
-    profile = result.scalar_one_or_none()
+    # 2. Load user profile (only needed if scoring)
+    profile = None
+    if score_results:
+        result = await db.execute(select(Profile).limit(1))
+        profile = result.scalar_one_or_none()
 
-    # 3. Score results with Claude
-    scored_results = await score_search_results(raw_results, profile)
+    # 3. Score results with Claude (or just sort by date if scoring is off)
+    scored_results = await score_search_results(raw_results, profile, score_results)
 
-    # 4. Return top 30
+    # 4. Return up to MAX_RESULTS
     return {
-        "results": scored_results[:30],
-        "total": len(scored_results[:30]),
+        "results": scored_results[:MAX_RESULTS],
+        "total": len(scored_results[:MAX_RESULTS]),
         "errors": []
     }
 
