@@ -1,5 +1,5 @@
 from app.config import settings
-from app.services.db import engine, Base
+from app.services.db import engine, Base, sync_missing_columns
 from app.routers import jobs, profile
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 async def lifespan(app: FastAPI):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+    await sync_missing_columns(engine)
     yield
 
 app = FastAPI(lifespan=lifespan)
