@@ -76,6 +76,7 @@ async def import_jobs_endpoint(
                 link=job_data.get('link'),
                 job_id=job_data.get('job_id'),
                 source=job_data.get('source'),
+                fit_score=job_data.get('fit_score'),
                 status='sourced'
             )
 
