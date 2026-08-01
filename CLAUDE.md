@@ -13,6 +13,8 @@ uvicorn app.main:app --reload   # http://localhost:8000 — interactive docs at 
 # Frontend (from repo root)
 cd frontend
 npm run dev                     # http://localhost:5173 — proxies /api to backend
+npm test                        # Run frontend tests (vitest, one-shot)
+npm run test:watch              # Vitest in watch mode
 
 # Both servers together (from repo root)
 python start.py
@@ -71,8 +73,11 @@ Registered at `/api/settings`. Single-row table (`Settings` model, always id=1) 
 ### Profile API (`backend/app/routers/profile.py`)
 Registered at `/api/profile`. Endpoints: `GET /api/profile` (returns profile or null), `PUT /api/profile` (upsert full profile), `POST /api/profile/parse-resume` (accepts PDF/DOCX/TXT upload ≤10 MB, returns `{"text": ..., "fields": {...}}`). Only one profile row ever exists.
 
+### Frontend API layer (`frontend/src/api.js`)
+`api` object wraps all backend calls (`getProfile`, `saveProfile`, `parseResume`, `listJobs`, `getJob`, `createJob`, `updateJob`, `scoreJob`, `deleteJob`, `getSettings`, `saveSettings`). `streamPost(path, onChunk, onDone)` is a separate named export for SSE streaming — parses `data: {...}` lines, calls `onChunk` per chunk and `onDone` when `data.done` is true.
+
 ### Frontend state
-`App.jsx` owns the jobs list and `selectedJob`. Cards call `setSelectedJob(job)` to open `JobDrawer`. After any mutation (create or update), the returned job object replaces its entry in the list — no full refetch needed. After streaming AI actions, components call `api.getJob(id)` for a clean refresh instead of an empty PATCH.
+`App.jsx` owns the jobs list, `selectedJob`, filter state (`search`, `sortBy`, `minScore`, `hiddenStages`), `toast`, and `draggedJobId`. The board is a multi-column kanban: each column maps to a `Statuses` value; `FilterBar` controls what's visible. Stage changes via drag-and-drop are applied optimistically and rolled back on API error. After any create/update mutation, the returned job object replaces its entry in the list — no full refetch. After streaming AI actions, components call `api.getJob(id)` for a clean refresh.
 
 ### Frontend components
 - `JobCard.jsx` — displays company, title, location/salary tags, fit score badge (color-coded), priority dot. Reads `--stage` CSS variable for the left border color.
@@ -80,6 +85,9 @@ Registered at `/api/profile`. Endpoints: `GET /api/profile` (returns profile or 
 - `AddJobModal.jsx` — modal form for creating a new job. Calls `onCreated(job)` with the POST response.
 - `ProfileModal.jsx` — modal for editing the user profile, including resume upload/parse.
 - `SettingsModal.jsx` — modal for configuring the Anthropic API key and per-task Claude model (Resume Cleaning, Resume Parsing, Job Scoring). Includes a master dropdown that sets all three at once; individual dropdowns show "Custom" in the master when they differ.
+- `FilterBar.jsx` — search input, sort dropdown, min-score dropdown, and stage-chip toggles. Driven entirely by lifted state in `App.jsx`; stateless itself.
 
-### Salary normalization (`frontend/src/utils.js`)
-`normalizeSalary(raw)` parses freeform salary input and returns a canonical string. Examples: `120000` → `$120k`, `120k-150k` → `$120k – $150k`, `60/hr` → `$60/hr`. Called on salary field blur and before every API save in both `AddJobModal` and `JobDrawer`. Returns `null` for empty input; passes non-numeric strings through unchanged.
+### Frontend utilities (`frontend/src/utils.js`)
+- `normalizeSalary(raw)` — parses freeform salary input to a canonical string. Examples: `120000` → `$120k`, `120k-150k` → `$120k – $150k`, `60/hr` → `$60/hr`. Called on salary field blur and before every API save in `AddJobModal` and `JobDrawer`. Returns `null` for empty input; passes non-numeric strings through unchanged.
+- `filterAndSortJobs(jobs, { search, sortBy, minScore })` — pure filter + sort used by `App.jsx` via `useMemo`. Sort options: `date_desc`, `date_asc`, `score_desc`, `score_asc`, `company_asc`, `title_asc`. `hiddenStages` filtering is handled in the column render loop, not here.
+- `SCORE_LABELS`, `SCORE_ENTRIES`, `scoreClass(score)` — shared score-display helpers used by `JobCard` and `JobDrawer`.
