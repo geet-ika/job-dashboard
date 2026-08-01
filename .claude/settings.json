@@ -1,0 +1,30 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "powershell",
+            "command": "$json = [Console]::In.ReadToEnd() | ConvertFrom-Json; $fp = $json.tool_input.file_path; if ($fp -like \"*backend*\") { & \"C:\\code\\job-search\\backend\\.venv\\Scripts\\python.exe\" -m pytest -q \"C:\\code\\job-search\\backend\\tests\" 2>&1 | Select-Object -Last 5 }; exit 0",
+            "timeout": 60,
+            "statusMessage": "Running backend tests..."
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "powershell",
+            "command": "$json = [Console]::In.ReadToEnd() | ConvertFrom-Json; $fp = $json.tool_input.file_path; if ($fp -match \"\\.env$\" -or $fp -match \"jobs\\.db$\") { @{continue=$false; stopReason=\"Direct edits to .env or jobs.db are blocked.\"} | ConvertTo-Json -Compress }"
+          }
+        ]
+      }
+    ]
+  }
+}
