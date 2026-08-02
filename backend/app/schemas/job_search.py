@@ -7,6 +7,7 @@ class JobSearchRequest(BaseModel):
     keywords: str | None = None
     remote_only: bool = False
     score_results: bool = True
+    min_score: int = 0
 
 class JobSearchResult(BaseModel):
     company: str

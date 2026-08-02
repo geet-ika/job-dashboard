@@ -217,6 +217,56 @@ async def test_search_jobs_full_flow(db):
         assert result['results'][0]['fit_score'] > result['results'][-1]['fit_score']
 
 @pytest.mark.asyncio
+async def test_search_jobs_excludes_results_below_min_score(db):
+    """min_score should drop jobs scoring below the threshold from results and total"""
+    with patch('app.services.job_aggregator.fetch_all_apis', new_callable=AsyncMock) as mock_fetch, \
+         patch('app.services.job_aggregator.score_search_results', new_callable=AsyncMock) as mock_score:
+
+        mock_jobs = [
+            {'company': 'High', 'fit_score': 90},
+            {'company': 'Mid', 'fit_score': 60},
+            {'company': 'Low', 'fit_score': 30},
+        ]
+        mock_fetch.return_value = mock_jobs
+        mock_score.return_value = mock_jobs
+
+        result = await search_jobs('engineer', 'remote', None, False, db, min_score=50)
+
+        assert result['total'] == 2
+        assert {j['company'] for j in result['results']} == {'High', 'Mid'}
+
+@pytest.mark.asyncio
+async def test_search_jobs_min_score_zero_returns_everything(db):
+    """min_score=0 (default) should not filter anything"""
+    with patch('app.services.job_aggregator.fetch_all_apis', new_callable=AsyncMock) as mock_fetch, \
+         patch('app.services.job_aggregator.score_search_results', new_callable=AsyncMock) as mock_score:
+
+        mock_jobs = [
+            {'company': 'High', 'fit_score': 90},
+            {'company': 'Low', 'fit_score': 10},
+        ]
+        mock_fetch.return_value = mock_jobs
+        mock_score.return_value = mock_jobs
+
+        result = await search_jobs('engineer', 'remote', None, False, db, min_score=0)
+
+        assert result['total'] == 2
+
+@pytest.mark.asyncio
+async def test_search_jobs_min_score_ignored_when_score_results_false(db):
+    """min_score has no effect without fit scores"""
+    with patch('app.services.job_aggregator.fetch_all_apis', new_callable=AsyncMock) as mock_fetch, \
+         patch('app.services.job_aggregator.score_search_results', new_callable=AsyncMock) as mock_score:
+
+        mock_jobs = [{'company': 'A', 'posted_date': None}, {'company': 'B', 'posted_date': None}]
+        mock_fetch.return_value = mock_jobs
+        mock_score.return_value = mock_jobs
+
+        result = await search_jobs('engineer', 'remote', None, False, db, score_results=False, min_score=80)
+
+        assert result['total'] == 2
+
+@pytest.mark.asyncio
 async def test_search_jobs_score_results_false_skips_profile_lookup(db):
     """When score_results is False, scoring is skipped and no profile lookup is needed"""
     with patch('app.services.job_aggregator.fetch_all_apis', new_callable=AsyncMock) as mock_fetch, \

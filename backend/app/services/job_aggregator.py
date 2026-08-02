@@ -198,7 +198,8 @@ async def search_jobs(
     keywords: str | None,
     remote_only: bool,
     db: AsyncSession,
-    score_results: bool = True
+    score_results: bool = True,
+    min_score: int = 0
 ) -> dict:
     """
     Main entry point - orchestrates fetching, scoring, and ranking.
@@ -216,7 +217,11 @@ async def search_jobs(
     # 3. Score results with Claude (or just sort by date if scoring is off)
     scored_results = await score_search_results(raw_results, profile, score_results)
 
-    # 4. Return up to MAX_RESULTS
+    # 4. Drop anything below the threshold (only meaningful once scored)
+    if min_score > 0 and score_results:
+        scored_results = [j for j in scored_results if (j.get('fit_score') or 0) >= min_score]
+
+    # 5. Return up to MAX_RESULTS
     return {
         "results": scored_results[:MAX_RESULTS],
         "total": len(scored_results[:MAX_RESULTS]),

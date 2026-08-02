@@ -5,7 +5,7 @@ import { scoreClass } from "../utils";
 // Keep in sync with MAX_RESULTS in backend/app/services/job_aggregator.py
 const MAX_RESULTS = 100;
 
-const EMPTY = { title: "", location: "", keywords: "", remote_only: false, score_results: true };
+const EMPTY = { title: "", location: "", keywords: "", remote_only: false, score_results: true, min_score: 0 };
 
 export default function JobSearchModal({ onClose, onImported, flash }) {
   const [form, setForm] = useState(EMPTY);
@@ -16,6 +16,13 @@ export default function JobSearchModal({ onClose, onImported, flash }) {
   const [errors, setErrors] = useState([]);
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value }));
+
+  const setScoreResults = (e) => {
+    const checked = e.target.checked;
+    setForm((f) => ({ ...f, score_results: checked, min_score: checked ? f.min_score : 0 }));
+  };
+
+  const setMinScore = (e) => setForm((f) => ({ ...f, min_score: Number(e.target.value) }));
 
   const handleSearch = async (e) => {
     e.preventDefault();
@@ -90,10 +97,23 @@ export default function JobSearchModal({ onClose, onImported, flash }) {
               Remote only
             </label>
             <label className="checkbox-row">
-              <input type="checkbox" checked={form.score_results} onChange={set("score_results")} />
+              <input type="checkbox" checked={form.score_results} onChange={setScoreResults} />
               Score results with AI
             </label>
           </div>
+
+          <label className="slider-row">
+            Min fit score: {form.min_score > 0 ? form.min_score : "0 (no minimum)"}
+            <input
+              type="range"
+              min="0"
+              max="100"
+              step="5"
+              value={form.min_score}
+              onChange={setMinScore}
+              disabled={!form.score_results}
+            />
+          </label>
 
           <p className="search-hint">
             Returns up to {MAX_RESULTS} jobs via Adzuna.

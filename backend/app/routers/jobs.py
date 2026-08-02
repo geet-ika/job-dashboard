@@ -34,7 +34,8 @@ async def search_jobs_endpoint(
         keywords=body.keywords,
         remote_only=body.remote_only,
         db=db,
-        score_results=body.score_results
+        score_results=body.score_results,
+        min_score=body.min_score
     )
 
     return result
