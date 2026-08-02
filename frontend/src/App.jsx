@@ -24,6 +24,7 @@ export default function App() {
   const [showSearch, setShowSearch] = useState(false);
   const [toast, setToast] = useState(null);
   const [draggedJobId, setDraggedJobId] = useState(null);
+  const [scoringAll, setScoringAll] = useState(false);
 
   useEffect(() => {
     api.listJobs().then(setJobs).catch(() => {});
@@ -50,6 +51,25 @@ export default function App() {
 
   const handleJobsImported = () => {
     api.listJobs().then(setJobs).catch(() => {});
+  };
+
+  const unscoredCount = jobs.filter((j) => j.fit_score == null).length;
+
+  const handleScoreAll = async () => {
+    setScoringAll(true);
+    try {
+      const result = await api.scoreUnscored();
+      await api.listJobs().then(setJobs);
+      flash(
+        `Scored ${result.scored} job${result.scored === 1 ? "" : "s"}` +
+        (result.skipped > 0 ? `, skipped ${result.skipped} without a description` : "") +
+        (result.failed > 0 ? `, ${result.failed} failed` : "")
+      );
+    } catch (err) {
+      flash(err.message || "Bulk scoring failed");
+    } finally {
+      setScoringAll(false);
+    }
   };
 
   const stageJobs = (key) => jobs.filter((j) => j.status === key);
@@ -88,6 +108,11 @@ export default function App() {
         <span className="spacer" />
         <button className="btn ghost" onClick={() => setShowProfile(true)}>Profile</button>
         <button className="btn ghost" onClick={() => setShowSearch(true)}>Search jobs</button>
+        {unscoredCount > 0 && (
+          <button className="btn ghost" onClick={handleScoreAll} disabled={scoringAll}>
+            {scoringAll ? "Scoring…" : `Score all (${unscoredCount})`}
+          </button>
+        )}
         <button className="btn primary" onClick={() => setShowAddJob(true)}>+ Add job</button>
       </div>
 

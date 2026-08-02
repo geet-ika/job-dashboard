@@ -59,4 +59,5 @@ export const api = {
   deleteJob: (id) => request(`/api/jobs/${id}`, { method: "DELETE" }),
   searchJobs: (params) => request("/api/jobs/search", { method: "POST", body: JSON.stringify(params) }),
   importJobs: (jobs) => request("/api/jobs/import", { method: "POST", body: JSON.stringify({ jobs }) }),
+  scoreUnscored: () => request("/api/jobs/score-unscored", { method: "POST" }),
 };

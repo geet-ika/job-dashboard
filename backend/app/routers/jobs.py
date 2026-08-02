@@ -147,6 +147,21 @@ async def list_jobs(db: AsyncSession = Depends(get_session)):
 
     return result.scalars().all()
 
+def _apply_score(job: Job, scores: dict) -> None:
+    '''
+    Writes a Claude score_job() result onto a job and advances it to reviewed.
+    Shared by the single-job and bulk scoring endpoints.
+    '''
+    job.fit_score = scores["overall"]
+    job.fit_notes = {
+        "skills":     {"score": scores["skills"],     "note": scores["skills_note"]},
+        "experience": {"score": scores["experience"], "note": scores["experience_note"]},
+        "location":   {"score": scores["location"],   "note": scores["location_note"]},
+        "role_scope": {"score": scores["role_scope"], "note": scores["role_scope_note"]},
+    }
+    job.update_status(Statuses.REVIEWED)
+    job.updated_at = datetime.now(timezone.utc)
+
 @router.post("/{job_id}/score", response_model=JobOut)
 async def score_job(job_id: int, db: AsyncSession = Depends(get_session)):
     '''
@@ -162,21 +177,50 @@ async def score_job(job_id: int, db: AsyncSession = Depends(get_session)):
     profile = result.scalar_one_or_none()
 
     scores = await claude.score_job(job.jd_text, profile.to_string() if profile else "(no profile on file)")
+    _apply_score(job, scores)
 
-    job.fit_score = scores["overall"]
-    job.fit_notes = {
-        "skills":     {"score": scores["skills"],     "note": scores["skills_note"]},
-        "experience": {"score": scores["experience"], "note": scores["experience_note"]},
-        "location":   {"score": scores["location"],   "note": scores["location_note"]},
-        "role_scope": {"score": scores["role_scope"], "note": scores["role_scope_note"]},
-    }
-    job.update_status(Statuses.REVIEWED)
-
-    job.updated_at = datetime.now(timezone.utc)
     await db.commit()
     await db.refresh(job)
 
     return job
+
+class BulkScoreResponse(BaseModel):
+    scored: int
+    skipped: int
+    failed: int
+
+@router.post("/score-unscored", response_model=BulkScoreResponse)
+async def score_unscored_jobs(db: AsyncSession = Depends(get_session)):
+    '''
+    Scores every job that has a description but no fit_score yet.
+    Backfill for jobs imported before scoring was wired up on import.
+    '''
+    result = await db.execute(select(Profile).limit(1))
+    profile = result.scalar_one_or_none()
+    profile_text = profile.to_string() if profile else "(no profile on file)"
+
+    result = await db.execute(select(Job).where(Job.fit_score.is_(None)))
+    jobs = result.scalars().all()
+
+    scored = 0
+    skipped = 0
+    failed = 0
+
+    for job in jobs:
+        if not job.jd_text or not job.jd_text.strip():
+            skipped += 1
+            continue
+        try:
+            scores = await claude.score_job(job.jd_text, profile_text)
+            _apply_score(job, scores)
+            scored += 1
+        except Exception as e:
+            print(f"Failed to score job {job.id}: {e}")
+            failed += 1
+
+    await db.commit()
+
+    return BulkScoreResponse(scored=scored, skipped=skipped, failed=failed)
 
 @router.patch("/{job_id}", response_model=JobOut)
 async def update_job(job_id: int, body: JobUpdate, db: AsyncSession = Depends(get_session)):
