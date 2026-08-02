@@ -96,7 +96,7 @@ export default function JobSearchModal({ onClose, onImported, flash }) {
           </div>
 
           <p className="search-hint">
-            Returns up to {MAX_RESULTS} jobs across RemoteOK, Adzuna, and Remotive.
+            Returns up to {MAX_RESULTS} jobs via Adzuna.
             {form.score_results
               ? " Ranked by fit to your profile."
               : " Unranked — fastest and free."}

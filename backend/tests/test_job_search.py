@@ -3,47 +3,21 @@ import pytest
 from unittest.mock import AsyncMock, patch
 from app.services.job_aggregator import extract_job_id
 
-def test_extract_job_id_from_remoteok():
-    """Extract job ID from RemoteOK URL"""
-    url = "https://remoteok.com/jobs/abc123"
-    assert extract_job_id(url, 'remoteok') == 'abc123'
+def test_extract_job_id_from_adzuna_land_ad_url():
+    """Adzuna's real redirect_url format is /land/ad/<id>?... - this is what the API actually returns"""
+    url = "https://www.adzuna.com/land/ad/5822073177?se=Ykn5_1KN8RGGgO_n0rmdiQ&utm_medium=api&utm_source=18ddbdc6"
+    assert extract_job_id(url, 'adzuna') == '5822073177'
 
-def test_extract_job_id_from_adzuna():
-    """Extract job ID from Adzuna URL"""
-    url = "https://adzuna.com/jobs/456789"
-    assert extract_job_id(url, 'adzuna') == '456789'
-
-def test_extract_job_id_from_remotive():
-    """Extract job ID from Remotive URL"""
-    url = "https://remotive.com/remote-jobs/software-dev/12345"
-    assert extract_job_id(url, 'remotive') == '12345'
+def test_extract_job_id_from_adzuna_details_url():
+    """Older/alternate Adzuna redirect_url format is /details/<id>?..."""
+    url = "https://www.adzuna.com/details/5822073177?utm_medium=api&utm_source=18ddbdc6"
+    assert extract_job_id(url, 'adzuna') == '5822073177'
 
 def test_extract_job_id_returns_none_for_invalid_url():
     """Return None when URL doesn't match pattern"""
-    assert extract_job_id("https://example.com", 'remoteok') is None
+    assert extract_job_id("https://example.com", 'adzuna') is None
 
 from app.services.job_aggregator import normalize_result
-
-def test_normalize_remoteok_result():
-    """Normalize RemoteOK API response"""
-    raw = {
-        'company': 'Acme Corp',
-        'position': 'Senior Software Engineer',
-        'location': 'San Francisco',
-        'url': 'https://remoteok.com/jobs/abc123',
-        'description': 'We are looking for...',
-        'salary': '150k-180k'
-    }
-
-    normalized = normalize_result(raw, 'remoteok')
-
-    assert normalized['company'] == 'Acme Corp'
-    assert normalized['title'] == 'Senior Software Engineer'
-    assert normalized['location'] == 'San Francisco'
-    assert normalized['link'] == 'https://remoteok.com/jobs/abc123'
-    assert normalized['job_id'] == 'abc123'
-    assert normalized['source'] == 'remoteok'
-    assert normalized['salary'] == '$150k - $180k'
 
 def test_normalize_adzuna_result():
     """Normalize Adzuna API response"""
@@ -51,7 +25,7 @@ def test_normalize_adzuna_result():
         'company': {'display_name': 'Beta Inc'},
         'title': 'Full Stack Engineer',
         'location': {'display_name': 'Remote'},
-        'redirect_url': 'https://adzuna.com/jobs/456789',
+        'redirect_url': 'https://www.adzuna.com/land/ad/456789?se=abc123&utm_medium=api',
         'description': 'Job description...',
         'salary_min': 120000,
         'salary_max': 160000
@@ -65,102 +39,110 @@ def test_normalize_adzuna_result():
     assert normalized['job_id'] == '456789'
     assert normalized['salary'] == '$120k - $160k'
 
-def test_normalize_remotive_result():
-    """Normalize Remotive API response"""
-    raw = {
-        'company_name': 'Gamma LLC',
-        'title': 'Backend Engineer',
-        'candidate_required_location': 'Remote',
-        'url': 'https://remotive.com/remote-jobs/software-dev/12345',
-        'description': 'Description...',
-        'salary': '$140k-$170k'
-    }
-
-    normalized = normalize_result(raw, 'remotive')
-
-    assert normalized['company'] == 'Gamma LLC'
-    assert normalized['title'] == 'Backend Engineer'
-    assert normalized['job_id'] == '12345'
-    assert normalized['salary'] == '$140k - $170k'
-
-from app.services.job_aggregator import fetch_remoteok
-
-@pytest.mark.asyncio
-async def test_fetch_remoteok_success():
-    """Fetch jobs from RemoteOK API"""
-    # Test that the function exists and has the right signature
-    # Real API testing would require actual HTTP calls
-    from app.services.job_aggregator import fetch_remoteok
-    import inspect
-
-    assert callable(fetch_remoteok)
-    assert inspect.iscoroutinefunction(fetch_remoteok)
-
-@pytest.mark.asyncio
-async def test_fetch_remoteok_handles_http_error():
-    """Return empty list on HTTP error"""
-    # Test error handling by simulating API failure
-    from app.services.job_aggregator import fetch_remoteok
-
-    # With an invalid/non-existent endpoint, should return empty list
-    # This tests the error handling without needing to mock
-    results = await fetch_remoteok('', '', None)
-    assert isinstance(results, list)
-
-from app.services.job_aggregator import fetch_adzuna, fetch_remotive
+from app.services.job_aggregator import fetch_adzuna
 
 @pytest.mark.asyncio
 async def test_fetch_adzuna_success():
     """Fetch jobs from Adzuna API"""
-    from app.services.job_aggregator import fetch_adzuna
     import inspect
 
     assert callable(fetch_adzuna)
     assert inspect.iscoroutinefunction(fetch_adzuna)
 
 @pytest.mark.asyncio
-async def test_fetch_remotive_success():
-    """Fetch jobs from Remotive API"""
-    from app.services.job_aggregator import fetch_remotive
-    import inspect
+async def test_fetch_adzuna_uses_remote_as_where_when_remote_only(monkeypatch):
+    """remote_only=True should search where='remote' instead of the given location"""
+    captured_params = {}
 
-    assert callable(fetch_remotive)
-    assert inspect.iscoroutinefunction(fetch_remotive)
+    class FakeResponse:
+        def raise_for_status(self): pass
+        def json(self): return {'results': []}
+
+    async def fake_get(self, url, params=None, timeout=None):
+        captured_params.update(params)
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+
+    await fetch_adzuna('engineer', 'Seattle', None, remote_only=True)
+    assert captured_params['where'] == 'remote'
+
+@pytest.mark.asyncio
+async def test_fetch_adzuna_uses_location_when_not_remote_only(monkeypatch):
+    captured_params = {}
+
+    class FakeResponse:
+        def raise_for_status(self): pass
+        def json(self): return {'results': []}
+
+    async def fake_get(self, url, params=None, timeout=None):
+        captured_params.update(params)
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+
+    await fetch_adzuna('engineer', 'Seattle', None, remote_only=False)
+    assert captured_params['where'] == 'Seattle'
+
+@pytest.mark.asyncio
+async def test_fetch_adzuna_sends_keywords_as_what_or(monkeypatch):
+    """Title must fully match (AND) but keywords should be an OR match, not concatenated into 'what'"""
+    captured_params = {}
+
+    class FakeResponse:
+        def raise_for_status(self): pass
+        def json(self): return {'results': []}
+
+    async def fake_get(self, url, params=None, timeout=None):
+        captured_params.update(params)
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+
+    await fetch_adzuna('Senior software engineer', 'Seattle', 'python, react', remote_only=False)
+    assert captured_params['what'] == 'Senior software engineer'
+    assert captured_params['what_or'] == 'python, react'
+
+@pytest.mark.asyncio
+async def test_fetch_adzuna_omits_what_or_when_no_keywords(monkeypatch):
+    captured_params = {}
+
+    class FakeResponse:
+        def raise_for_status(self): pass
+        def json(self): return {'results': []}
+
+    async def fake_get(self, url, params=None, timeout=None):
+        captured_params.update(params)
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+
+    await fetch_adzuna('Senior software engineer', 'Seattle', None, remote_only=False)
+    assert captured_params['what'] == 'Senior software engineer'
+    assert 'what_or' not in captured_params
 
 from app.services.job_aggregator import fetch_all_apis
 
 @pytest.mark.asyncio
 async def test_fetch_all_apis_success():
-    """Aggregate results from all APIs"""
-    with patch('app.services.job_aggregator.fetch_remoteok', new_callable=AsyncMock) as mock_ro, \
-         patch('app.services.job_aggregator.fetch_adzuna', new_callable=AsyncMock) as mock_ad, \
-         patch('app.services.job_aggregator.fetch_remotive', new_callable=AsyncMock) as mock_rem:
-
-        mock_ro.return_value = [{'company': 'RO', 'source': 'remoteok'}]
+    """Aggregate results from Adzuna"""
+    with patch('app.services.job_aggregator.fetch_adzuna', new_callable=AsyncMock) as mock_ad:
         mock_ad.return_value = [{'company': 'AD', 'source': 'adzuna'}]
-        mock_rem.return_value = [{'company': 'REM', 'source': 'remotive'}]
 
         results = await fetch_all_apis('engineer', 'remote', None, False)
 
-        assert len(results) == 3
-        assert any(r['source'] == 'remoteok' for r in results)
-        assert any(r['source'] == 'adzuna' for r in results)
+        assert len(results) == 1
+        assert results[0]['source'] == 'adzuna'
 
 @pytest.mark.asyncio
-async def test_fetch_all_apis_handles_partial_failures():
-    """Continue with successful APIs when one fails"""
-    with patch('app.services.job_aggregator.fetch_remoteok', new_callable=AsyncMock) as mock_ro, \
-         patch('app.services.job_aggregator.fetch_adzuna', new_callable=AsyncMock) as mock_ad, \
-         patch('app.services.job_aggregator.fetch_remotive', new_callable=AsyncMock) as mock_rem:
-
-        mock_ro.return_value = [{'company': 'RO', 'source': 'remoteok'}]
+async def test_fetch_all_apis_handles_failures():
+    """Return an empty list rather than raising when the API errors"""
+    with patch('app.services.job_aggregator.fetch_adzuna', new_callable=AsyncMock) as mock_ad:
         mock_ad.side_effect = Exception("API down")
-        mock_rem.return_value = [{'company': 'REM', 'source': 'remotive'}]
 
         results = await fetch_all_apis('engineer', 'remote', None, False)
 
-        # Should still get results from working APIs
-        assert len(results) == 2
+        assert results == []
 
 from datetime import datetime as dt
 from app.services.job_aggregator import score_search_results

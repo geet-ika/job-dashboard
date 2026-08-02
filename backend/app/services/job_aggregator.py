@@ -16,9 +16,8 @@ def extract_job_id(url: str, source: str) -> str | None:
     Used for duplicate detection.
     """
     patterns = {
-        'remoteok': r'/jobs/(\w+)',
-        'adzuna': r'/jobs/(\d+)',
-        'remotive': r'/remote-jobs/[^/]+/(\d+)'
+        # Adzuna's redirect_url is /land/ad/<id>?... or /details/<id>?...
+        'adzuna': r'/(\d+)(?:\?|$)',
     }
     pattern = patterns.get(source, r'/(\d+)')
     match = re.search(pattern, url)
@@ -27,7 +26,6 @@ def extract_job_id(url: str, source: str) -> str | None:
 def normalize_result(raw: dict, source: str) -> dict:
     """
     Convert API-specific format to common Job schema.
-    Handles different field names across APIs.
     """
     url = _extract_url(raw, source)
     return {
@@ -43,44 +41,25 @@ def normalize_result(raw: dict, source: str) -> dict:
     }
 
 def _extract_company(raw: dict, source: str) -> str:
-    if source == 'remoteok':
-        return raw.get('company', 'Unknown')
-    elif source == 'adzuna':
-        return raw.get('company', {}).get('display_name', 'Unknown')
-    elif source == 'remotive':
-        return raw.get('company_name', 'Unknown')
-    return 'Unknown'
+    return raw.get('company', {}).get('display_name', 'Unknown')
 
 def _extract_title(raw: dict, source: str) -> str:
-    if source == 'remoteok':
-        return raw.get('position', 'Unknown Position')
     return raw.get('title', 'Unknown Position')
 
 def _extract_location(raw: dict, source: str) -> str:
-    if source == 'remoteok' or source == 'remotive':
-        return raw.get('location') or raw.get('candidate_required_location', 'Remote')
-    elif source == 'adzuna':
-        return raw.get('location', {}).get('display_name', 'Remote')
-    return 'Remote'
+    return raw.get('location', {}).get('display_name', 'Remote')
 
 def _extract_description(raw: dict, source: str) -> str:
     return raw.get('description', '')
 
 def _extract_url(raw: dict, source: str) -> str:
-    if source == 'remoteok':
-        return raw.get('url', '')
-    elif source == 'adzuna':
-        return raw.get('redirect_url', '')
-    return raw.get('url', '')
+    return raw.get('redirect_url', '')
 
 def _extract_salary(raw: dict, source: str) -> str | None:
-    if source == 'remoteok' or source == 'remotive':
-        return raw.get('salary')
-    elif source == 'adzuna':
-        min_sal = raw.get('salary_min')
-        max_sal = raw.get('salary_max')
-        if min_sal and max_sal:
-            return f"{min_sal}-{max_sal}"
+    min_sal = raw.get('salary_min')
+    max_sal = raw.get('salary_max')
+    if min_sal and max_sal:
+        return f"{min_sal}-{max_sal}"
     return None
 
 def _normalize_salary(salary_raw: str | None) -> str | None:
@@ -123,56 +102,35 @@ def _extract_date(raw: dict, source: str) -> datetime | None:
     # Most free APIs don't include posted_date, return None
     return None
 
-async def fetch_remoteok(title: str, location: str, keywords: str | None) -> list[dict]:
-    """
-    Fetch from RemoteOK API, return normalized results.
-    Returns ~20 results.
-    """
-    try:
-        search_term = f"{title} {location}"
-        if keywords:
-            search_term += f" {keywords}"
-
-        async with httpx.AsyncClient() as client:
-            response = await client.get(
-                "https://remoteok.com/api",
-                params={"search": search_term},
-                timeout=10.0
-            )
-            response.raise_for_status()
-            data = response.json()
-
-            # RemoteOK returns array, first item is metadata, rest are jobs
-            jobs = data[1:] if isinstance(data, list) and len(data) > 1 else []
-
-            # Normalize and return
-            return [normalize_result(job, 'remoteok') for job in jobs[:40]]
-
-    except (httpx.HTTPError, Exception) as e:
-        # Log error, return empty list (don't fail entire search)
-        print(f"RemoteOK API error: {e}")
-        return []
-
-async def fetch_adzuna(title: str, location: str, keywords: str | None) -> list[dict]:
+async def fetch_adzuna(title: str, location: str, keywords: str | None, remote_only: bool = False) -> list[dict]:
     """
     Fetch from Adzuna API, return normalized results.
-    Returns up to 25 results.
+    Only source used - RemoteOK and Remotive were dropped because their
+    `search`/query params are no-ops: both return their latest jobs
+    unfiltered regardless of what's sent, which surfaced irrelevant
+    results (wrong title, wrong country) with no way to fix via query params.
     """
     try:
-        what = f"{title} {keywords}" if keywords else title
-        where = location
+        where = "remote" if remote_only else location
+
+        params = {
+            "app_id": settings.adzuna_app_id,
+            "app_key": settings.adzuna_api_key,
+            "what": title,
+            "where": where,
+            "results_per_page": MAX_RESULTS,
+            "content-type": "application/json"
+        }
+        if keywords:
+            # what_and (default `what`) requires every word to match, so keywords
+            # go in what_or instead - otherwise combining a multi-word title with
+            # keywords ANDs everything together and returns zero results.
+            params["what_or"] = keywords
 
         async with httpx.AsyncClient() as client:
             response = await client.get(
                 "https://api.adzuna.com/v1/api/jobs/us/search/1",
-                params={
-                    "app_id": settings.adzuna_app_id,
-                    "app_key": settings.adzuna_api_key,
-                    "what": what,
-                    "where": where,
-                    "results_per_page": 50,
-                    "content-type": "application/json"
-                },
+                params=params,
                 timeout=10.0
             )
             response.raise_for_status()
@@ -185,49 +143,20 @@ async def fetch_adzuna(title: str, location: str, keywords: str | None) -> list[
         print(f"Adzuna API error: {e}")
         return []
 
-async def fetch_remotive(title: str, location: str, keywords: str | None) -> list[dict]:
-    """
-    Fetch from Remotive API, return normalized results.
-    Returns ~20 results.
-    """
-    try:
-        search_term = f"{title} {keywords}" if keywords else title
-
-        async with httpx.AsyncClient() as client:
-            response = await client.get(
-                "https://remotive.com/api/remote-jobs",
-                params={
-                    "search": search_term,
-                    "category": "software-dev"
-                },
-                timeout=10.0
-            )
-            response.raise_for_status()
-            data = response.json()
-
-            jobs = data.get('jobs', [])
-            return [normalize_result(job, 'remotive') for job in jobs[:40]]
-
-    except (httpx.HTTPError, Exception) as e:
-        print(f"Remotive API error: {e}")
-        return []
-
 async def fetch_all_apis(title: str, location: str, keywords: str | None, remote_only: bool) -> list[dict]:
     """
-    Query all job APIs in parallel, handle failures gracefully.
-    Returns combined results from all successful APIs.
+    Fetch results from all supported job APIs (currently just Adzuna).
+    Kept as a fan-out point so additional sources can be added later
+    without changing callers.
     """
     results = await asyncio.gather(
-        fetch_remoteok(title, location, keywords),
-        fetch_adzuna(title, location, keywords),
-        fetch_remotive(title, location, keywords),
+        fetch_adzuna(title, location, keywords, remote_only),
         return_exceptions=True
     )
 
     all_jobs = []
     for result in results:
         if isinstance(result, Exception):
-            # Log error but continue with other results
             print(f"API error: {result}")
             continue
         all_jobs.extend(result)
