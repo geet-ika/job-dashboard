@@ -1,3 +1,7 @@
+# claude local config
+.claude/settings.local.json
+.claude/worktrees/
+
 # secrets & personal data
 .env
 *.db

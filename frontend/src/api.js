@@ -60,4 +60,8 @@ export const api = {
   searchJobs: (params) => request("/api/jobs/search", { method: "POST", body: JSON.stringify(params) }),
   importJobs: (jobs) => request("/api/jobs/import", { method: "POST", body: JSON.stringify({ jobs }) }),
   scoreUnscored: () => request("/api/jobs/score-unscored", { method: "POST" }),
+
+  // settings
+  getSettings: () => request("/api/settings"),
+  saveSettings: (data) => request("/api/settings", { method: "PUT", body: JSON.stringify(data) }),
 };

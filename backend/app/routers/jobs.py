@@ -1,14 +1,15 @@
 from app.models import Job, Profile
+from app.models.settings import Settings
 from app.services.db import get_session
 from app.services import claude, job_aggregator
 from app.schemas import JobIn, JobOut, JobUpdate
 from app.schemas.job_search import JobSearchRequest, JobSearchResponse
-from app.enums import Statuses
-from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, HTTPException
+from app.enums.statuses import Statuses
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.utils.http_utils import httpUtils
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 
@@ -101,14 +102,17 @@ async def create_job(body: JobIn, db: AsyncSession = Depends(get_session)):
     '''
     Upserts a job to the database
     '''
-    job = Job(**body.model_dump())
+    try:
+        job = Job(**body.model_dump())
 
-    db.add(job)
+        db.add(job)
 
-    await db.commit()
-    await db.refresh(job)
+        await db.commit()
+        await db.refresh(job)
 
-    return job
+        return job
+    except Exception as error:
+        raise httpUtils.create_exception_result(error)
 
 @router.delete("/{job_id}", status_code=204)
 async def delete_job(job_id: int, db: AsyncSession = Depends(get_session)):
@@ -116,12 +120,16 @@ async def delete_job(job_id: int, db: AsyncSession = Depends(get_session)):
     Deletes a job by ID
     '''
     job = await db.get(Job, job_id)
-    
+
     if not job:
-        raise HTTPException(404, "Job not found")
-    
-    await db.delete(job)
-    await db.commit()
+        raise httpUtils.create_not_found_result("Job not found")
+
+    try:
+        await db.delete(job)
+        await db.commit()
+
+    except Exception as error:
+        raise httpUtils.create_exception_result(error)
 
 @router.get("/{job_id}", response_model=JobOut)
 async def get_job(job_id: int, db: AsyncSession = Depends(get_session)):
@@ -131,7 +139,7 @@ async def get_job(job_id: int, db: AsyncSession = Depends(get_session)):
     job = await db.get(Job, job_id)
 
     if not job:
-        raise HTTPException(404, "Job not found")
+        raise httpUtils.create_not_found_result("Job not found")
 
     return job
 
@@ -140,28 +148,16 @@ async def list_jobs(db: AsyncSession = Depends(get_session)):
     '''
     Retrieves all jobs in the database
     '''
-    result = await db.execute(
-        select(Job).order_by(
-            Job.created_at.desc()
+    try:
+        result = await db.execute(
+            select(Job).order_by(
+                Job.created_at.desc()
+            )
         )
-    )
 
-    return result.scalars().all()
-
-def _apply_score(job: Job, scores: dict) -> None:
-    '''
-    Writes a Claude score_job() result onto a job and advances it to reviewed.
-    Shared by the single-job and bulk scoring endpoints.
-    '''
-    job.fit_score = scores["overall"]
-    job.fit_notes = {
-        "skills":     {"score": scores["skills"],     "note": scores["skills_note"]},
-        "experience": {"score": scores["experience"], "note": scores["experience_note"]},
-        "location":   {"score": scores["location"],   "note": scores["location_note"]},
-        "role_scope": {"score": scores["role_scope"], "note": scores["role_scope_note"]},
-    }
-    job.update_status(Statuses.REVIEWED)
-    job.updated_at = datetime.now(timezone.utc)
+        return result.scalars().all()
+    except Exception as error:
+        raise httpUtils.create_exception_result(error)
 
 @router.post("/{job_id}/score", response_model=JobOut)
 async def score_job(job_id: int, db: AsyncSession = Depends(get_session)):
@@ -170,20 +166,33 @@ async def score_job(job_id: int, db: AsyncSession = Depends(get_session)):
     '''
     job = await db.get(Job, job_id)
     if not job:
-        raise HTTPException(404, "Job not found")
+        raise httpUtils.create_not_found_result("Job not found")
     if not job.jd_text or not job.jd_text.strip():
-        raise HTTPException(400, "Job has no description to score")
+        raise httpUtils.create_exception_result("Job missing description to score with")
 
-    result = await db.execute(select(Profile).limit(1))
-    profile = result.scalar_one_or_none()
+    cfg = await Settings.get_or_create(db)
+    if not cfg.api_key:
+        raise httpUtils.create_exception_result("Anthropic API key not configured. Add it in Settings.")
 
-    scores = await claude.score_job(job.jd_text, profile.to_string() if profile else "(no profile on file)")
-    _apply_score(job, scores)
+    try:
+        result = await db.execute(select(Profile).limit(1))
+        profile = result.scalar_one_or_none()
 
-    await db.commit()
-    await db.refresh(job)
+        score = await claude.score_job(
+            job.jd_text,
+            profile.to_string() if profile else "(no profile on file)",
+            api_key=cfg.api_key,
+            model=cfg.model_score,
+        )
 
-    return job
+        job.save_score(score)
+
+        await db.commit()
+        await db.refresh(job)
+
+        return job
+    except Exception as error:
+        raise httpUtils.create_exception_result(error)
 
 class BulkScoreResponse(BaseModel):
     scored: int
@@ -196,6 +205,10 @@ async def score_unscored_jobs(db: AsyncSession = Depends(get_session)):
     Scores every job that has a description but no fit_score yet.
     Backfill for jobs imported before scoring was wired up on import.
     '''
+    cfg = await Settings.get_or_create(db)
+    if not cfg.api_key:
+        raise httpUtils.create_exception_result("Anthropic API key not configured. Add it in Settings.")
+
     result = await db.execute(select(Profile).limit(1))
     profile = result.scalar_one_or_none()
     profile_text = profile.to_string() if profile else "(no profile on file)"
@@ -212,8 +225,13 @@ async def score_unscored_jobs(db: AsyncSession = Depends(get_session)):
             skipped += 1
             continue
         try:
-            scores = await claude.score_job(job.jd_text, profile_text)
-            _apply_score(job, scores)
+            score = await claude.score_job(
+                job.jd_text,
+                profile_text,
+                api_key=cfg.api_key,
+                model=cfg.model_score,
+            )
+            job.save_score(score)
             scored += 1
         except Exception as e:
             print(f"Failed to score job {job.id}: {e}")
@@ -231,14 +249,20 @@ async def update_job(job_id: int, body: JobUpdate, db: AsyncSession = Depends(ge
     job = await db.get(Job, job_id)
 
     if not job:
-        raise HTTPException(404, "Job not found")
+        raise httpUtils.create_not_found_result("Job not found")
 
-    for k, v in body.model_dump(exclude_unset=True).items():
-        setattr(job, k, v)
+    if body.status is not None:
+        order = [s.value for s in Statuses]
+        # < (not <=) allows same-status PATCH, which is a no-op update
+        if order.index(body.status) < order.index(job.status):
+            raise httpUtils.create_unprocessable_result("Cannot move job backward in pipeline")
 
-    job.updated_at = datetime.now(timezone.utc)
+    try:
+        job.update_all(body)
 
-    await db.commit()
-    await db.refresh(job)
+        await db.commit()
+        await db.refresh(job)
 
-    return job
+        return job
+    except Exception as error:
+        raise httpUtils.create_exception_result(error)
