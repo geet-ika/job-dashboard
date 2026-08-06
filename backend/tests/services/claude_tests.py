@@ -1,6 +1,6 @@
 import pytest
 
-from app.services.claude import clean_resume_text, parse_resume_fields, score_job
+from app.services.claude import clean_resume_text, parse_resume_fields, score_job, score_job_simple
 from unittest.mock import AsyncMock, MagicMock, patch
 
 MOCK_FIELDS = {
@@ -139,3 +139,45 @@ async def test_score_job_empty_dict_when_no_tool_block(monkeypatch):
 
     # Assert
     assert result == {}
+
+@pytest.mark.asyncio
+async def test_score_job_simple_returns_integer(monkeypatch):
+    # Arrange
+    mock_block = MagicMock()
+    mock_block.text = "75"
+    mock_response = MagicMock()
+    mock_response.content = [mock_block]
+
+    mock_client = MagicMock()
+    mock_client.messages.create = AsyncMock(return_value=mock_response)
+    monkeypatch.setattr(
+        "app.services.claude.AsyncAnthropic",
+        MagicMock(return_value=mock_client),
+    )
+
+    # Act
+    score = await score_job_simple("Looking for Python developer", "5 years Python experience", "test-key", "claude-haiku-4-5")
+
+    # Assert
+    assert score == 75
+
+@pytest.mark.asyncio
+async def test_score_job_simple_handles_invalid_response(monkeypatch):
+    # Arrange
+    mock_block = MagicMock()
+    mock_block.text = "not a number"
+    mock_response = MagicMock()
+    mock_response.content = [mock_block]
+
+    mock_client = MagicMock()
+    mock_client.messages.create = AsyncMock(return_value=mock_response)
+    monkeypatch.setattr(
+        "app.services.claude.AsyncAnthropic",
+        MagicMock(return_value=mock_client),
+    )
+
+    # Act
+    score = await score_job_simple("Job description", "Profile", "test-key", "claude-haiku-4-5")
+
+    # Assert
+    assert score == 50

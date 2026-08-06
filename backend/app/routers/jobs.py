@@ -29,6 +29,11 @@ async def search_jobs_endpoint(
     '''
     Search for jobs across multiple APIs and return scored results.
     '''
+    if body.score_results:
+        cfg = await Settings.get_or_create(db)
+        if not cfg.api_key:
+            raise httpUtils.create_exception_result("Anthropic API key not configured. Add it in Settings.")
+
     result = await job_aggregator.search_jobs(
         title=body.title,
         location=body.location,

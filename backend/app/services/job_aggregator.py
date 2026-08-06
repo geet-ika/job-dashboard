@@ -4,6 +4,7 @@ import re
 from datetime import datetime
 from app.config import settings
 from app.models import Job, Profile
+from app.models.settings import Settings
 from app.services import claude
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -163,9 +164,15 @@ async def fetch_all_apis(title: str, location: str, keywords: str | None, remote
 
     return all_jobs
 
-async def score_search_results(jobs: list[dict], profile: Profile | None, score_results: bool = True) -> list[dict]:
+async def score_search_results(
+    jobs: list[dict],
+    profile: Profile | None,
+    score_results: bool = True,
+    api_key: str = "",
+    model: str = "",
+) -> list[dict]:
     """
-    Score all jobs in parallel batches using Claude Haiku.
+    Score all jobs in parallel batches using Claude.
     Falls back to date sorting if no profile, or if scoring is disabled.
     """
     if not score_results or not profile:
@@ -180,7 +187,7 @@ async def score_search_results(jobs: list[dict], profile: Profile | None, score_
     scored_jobs = []
     for batch in batches:
         scores = await asyncio.gather(*[
-            claude.score_job_simple(job['jd_text'], profile_text)
+            claude.score_job_simple(job['jd_text'], profile_text, api_key, model)
             for job in batch
         ])
         for job, score in zip(batch, scores):
@@ -208,14 +215,19 @@ async def search_jobs(
     # 1. Fetch from all APIs in parallel
     raw_results = await fetch_all_apis(title, location, keywords, remote_only)
 
-    # 2. Load user profile (only needed if scoring)
+    # 2. Load user profile and Claude credentials (only needed if scoring)
     profile = None
+    api_key = ""
+    model = ""
     if score_results:
         result = await db.execute(select(Profile).limit(1))
         profile = result.scalar_one_or_none()
+        cfg = await Settings.get_or_create(db)
+        api_key = cfg.api_key
+        model = cfg.model_score
 
     # 3. Score results with Claude (or just sort by date if scoring is off)
-    scored_results = await score_search_results(raw_results, profile, score_results)
+    scored_results = await score_search_results(raw_results, profile, score_results, api_key=api_key, model=model)
 
     # 4. Drop anything below the threshold (only meaningful once scored)
     if min_score > 0 and score_results:

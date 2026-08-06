@@ -111,14 +111,13 @@ async def parse_resume_fields(cleaned_text: str, api_key: str, model: str) -> di
             return block.input
     return {}
 
-async def score_job_simple(jd_text: str, profile_text: str) -> int:
+async def score_job_simple(jd_text: str, profile_text: str, api_key: str, model: str) -> int:
     """
     Simplified scoring for search results - returns overall score only.
-    Uses Haiku for speed and cost efficiency.
 
     Returns: integer score 0-100
     """
-    client = AsyncAnthropic(api_key=settings.anthropic_api_key)
+    client = AsyncAnthropic(api_key=api_key)
 
     prompt = f"""You are a job fit evaluator. Score how well this job matches the candidate's profile.
 
@@ -139,7 +138,7 @@ Consider: skills, experience level, location preferences, role scope.
 Score:"""
 
     response = await client.messages.create(
-        model=settings.model_search_scoring,
+        model=model,
         max_tokens=10,
         messages=[{"role": "user", "content": prompt}]
     )

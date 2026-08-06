@@ -2,7 +2,7 @@ import pytest
 
 from app.models.job import Job
 from datetime import datetime
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 MOCK_SCORE = {
     "overall": 75,
@@ -15,6 +15,50 @@ MOCK_SCORE = {
     "role_scope": 70,
     "role_scope_note": "Good scope fit.",
 }
+
+@pytest.mark.asyncio
+async def test_search_endpoint_400_when_scoring_requested_without_api_key(client, db):
+    # Act
+    resp = await client.post("/api/jobs/search", json={
+        "title": "software engineer",
+        "location": "remote",
+        "score_results": True,
+    })
+
+    # Assert
+    assert resp.status_code == 400
+
+@pytest.mark.asyncio
+async def test_search_endpoint_success_without_api_key_when_scoring_disabled(client, db):
+    # Arrange
+    with patch("app.services.job_aggregator.search_jobs", new_callable=AsyncMock) as mock_search:
+        mock_search.return_value = {"results": [], "total": 0, "errors": []}
+
+        # Act
+        resp = await client.post("/api/jobs/search", json={
+            "title": "software engineer",
+            "location": "remote",
+            "score_results": False,
+        })
+
+        # Assert
+        assert resp.status_code == 200
+
+@pytest.mark.asyncio
+async def test_search_endpoint_success_with_api_key_configured(client, db, settings):
+    # Arrange
+    with patch("app.services.job_aggregator.search_jobs", new_callable=AsyncMock) as mock_search:
+        mock_search.return_value = {"results": [], "total": 0, "errors": []}
+
+        # Act
+        resp = await client.post("/api/jobs/search", json={
+            "title": "software engineer",
+            "location": "remote",
+            "score_results": True,
+        })
+
+        # Assert
+        assert resp.status_code == 200
 
 @pytest.mark.asyncio
 async def test_create_job_success(client):
