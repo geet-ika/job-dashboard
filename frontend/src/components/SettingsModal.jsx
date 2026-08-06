@@ -4,7 +4,9 @@ import { api } from "../api";
 const MODELS = [
   { label: "Haiku 4.5", value: "claude-haiku-4-5-20251001" },
   { label: "Sonnet 4.6", value: "claude-sonnet-4-6" },
+  { label: "Sonnet 5", value: "claude-sonnet-5" },
   { label: "Opus 4.8", value: "claude-opus-4-8" },
+  { label: "Opus 5", value: "claude-opus-5" },
 ];
 
 const TASK_FIELDS = [
